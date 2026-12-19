@@ -151,25 +151,13 @@
         <span id="toast-message" class="font-medium">Acción completada</span>
     </div>
 
-    <!-- Lógica de la Aplicación y Firebase -->
-    <script type="module">
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-        import { getAuth, signInWithCustomToken, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-        import { getFirestore, collection, addDoc, onSnapshot, doc, updateDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-
-        // Configuración de Firebase del entorno
-        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
-        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
-        
-        // Inicializar Firebase
-        const app = initializeApp(firebaseConfig);
-        const auth = getAuth(app);
-        const db = getFirestore(app);
+    <!-- Lógica de la Aplicación (Almacenamiento Local) -->
+    <script>
+        // Clave para guardar los enlaces en el navegador
+        const LOCAL_STORAGE_KEY = 'mis_enlaces_guardados';
 
         // Variables de estado
-        let currentUser = null;
         let links = [];
-        let unsubscribeSnapshot = null;
         let itemToDelete = null;
 
         // Elementos del DOM
@@ -182,58 +170,36 @@
         const emptyState = document.getElementById('empty-state');
         const linksCount = document.getElementById('links-count');
 
-        // Autenticación inicial
-        const initAuth = async () => {
+        // Helper para cargar desde localStorage
+        const loadFromLocalStorage = () => {
             try {
-                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-                    await signInWithCustomToken(auth, __initial_auth_token);
-                } else {
-                    await signInAnonymously(auth);
-                }
-            } catch (error) {
-                console.error("Error de autenticación:", error);
-                statusText.textContent = "Error de conexión";
-                statusIndicator.classList.replace('bg-yellow-400', 'bg-red-500');
+                const stored = localStorage.getItem(LOCAL_STORAGE_KEY);
+                links = stored ? JSON.parse(stored) : [];
+                links.sort((a, b) => b.createdAt - a.createdAt);
+                renderLinks();
+            } catch (err) {
+                console.error("Error al leer localStorage:", err);
+                links = [];
+                renderLinks();
             }
         };
 
-        // Escuchar cambios de autenticación
-        onAuthStateChanged(auth, (user) => {
-            if (user) {
-                currentUser = user;
-                statusText.textContent = "Guardado automático activo";
-                statusIndicator.classList.replace('bg-yellow-400', 'bg-green-400');
-                statusIndicator.classList.remove('animate-pulse');
-                btnSubmit.disabled = false;
-                loadLinks();
-            } else {
-                currentUser = null;
-                btnSubmit.disabled = true;
-                if (unsubscribeSnapshot) unsubscribeSnapshot();
+        // Helper para guardar en localStorage
+        const saveToLocalStorage = () => {
+            try {
+                localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(links));
+            } catch (err) {
+                console.error("Error al guardar en localStorage:", err);
             }
-        });
+        };
 
-        // Cargar enlaces desde Firestore
-        const loadLinks = () => {
-            if (!currentUser) return;
-
-            const linksRef = collection(db, 'artifacts', appId, 'users', currentUser.uid, 'links');
-            
-            // Usamos consulta simple y ordenamos en memoria (Regla 2: No Complex Queries)
-            unsubscribeSnapshot = onSnapshot(linksRef, (snapshot) => {
-                links = snapshot.docs.map(doc => ({
-                    id: doc.id,
-                    ...doc.data()
-                }));
-                
-                // Ordenar por fecha de creación (más recientes primero)
-                links.sort((a, b) => b.createdAt - a.createdAt);
-                
-                renderLinks();
-            }, (error) => {
-                console.error("Error al cargar enlaces:", error);
-                showToast("Error al cargar los enlaces");
-            });
+        // Inicializar la aplicación en modo local
+        const initApp = () => {
+            statusText.textContent = "Guardado local activo";
+            statusIndicator.classList.remove('bg-yellow-400', 'animate-pulse');
+            statusIndicator.classList.add('bg-green-400');
+            btnSubmit.disabled = false;
+            loadFromLocalStorage();
         };
 
         // Renderizar enlaces en el DOM
@@ -303,9 +269,8 @@
         };
 
         // Añadir nuevo enlace
-        addForm.addEventListener('submit', async (e) => {
+        addForm.addEventListener('submit', (e) => {
             e.preventDefault();
-            if (!currentUser) return;
 
             const titleInput = document.getElementById('input-title');
             const urlInput = document.getElementById('input-url');
@@ -318,15 +283,16 @@
             }
 
             try {
-                btnSubmit.disabled = true;
-                btnSubmit.innerHTML = `<svg class="animate-spin h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg> Guardando...`;
-
-                const linksRef = collection(db, 'artifacts', appId, 'users', currentUser.uid, 'links');
-                await addDoc(linksRef, {
+                const newLink = {
+                    id: 'local_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
                     title: title,
                     url: url,
-                    createdAt: Date.now()
-                });
+                    createdAt: Date.now(),
+                    bgColor: 'bg-white'
+                };
+                links.unshift(newLink);
+                saveToLocalStorage();
+                renderLinks();
 
                 titleInput.value = '';
                 urlInput.value = '';
@@ -334,9 +300,6 @@
             } catch (error) {
                 console.error("Error al añadir:", error);
                 showToast('Error al guardar el enlace');
-            } finally {
-                btnSubmit.disabled = false;
-                btnSubmit.innerHTML = 'Guardar';
             }
         });
 
@@ -369,11 +332,14 @@
         };
 
         // Cambiar color de fondo
-        window.changeLinkColor = async (id, colorClass) => {
-            if (!currentUser) return;
+        window.changeLinkColor = (id, colorClass) => {
             try {
-                const docRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'links', id);
-                await updateDoc(docRef, { bgColor: colorClass });
+                const link = links.find(l => l.id === id);
+                if (link) {
+                    link.bgColor = colorClass;
+                    saveToLocalStorage();
+                    renderLinks();
+                }
             } catch (error) {
                 console.error("Error al cambiar color:", error);
                 showToast('Error al cambiar el color');
@@ -387,7 +353,6 @@
                 return;
             }
             
-            // Preparamos los datos sin el ID interno de Firebase para que sea un JSON limpio
             const exportData = links.map(link => ({
                 title: link.title,
                 url: link.url,
@@ -411,12 +376,12 @@
         };
 
         // Importar desde JSON
-        document.getElementById('import-file').addEventListener('change', async (e) => {
+        document.getElementById('import-file').addEventListener('change', (e) => {
             const file = e.target.files[0];
             if (!file) return;
 
             const reader = new FileReader();
-            reader.onload = async (event) => {
+            reader.onload = (event) => {
                 try {
                     const importedLinks = JSON.parse(event.target.result);
                     
@@ -424,19 +389,11 @@
                         throw new Error("Formato incorrecto");
                     }
 
-                    if (!currentUser) {
-                         showToast('Debes estar conectado para importar');
-                         return;
-                    }
-
-                    showToast(`Importando ${importedLinks.length} enlaces...`);
-                    const linksRef = collection(db, 'artifacts', appId, 'users', currentUser.uid, 'links');
-                    
                     let importedCount = 0;
                     for (const link of importedLinks) {
-                        // Verificamos que tenga los datos mínimos
                         if (link.title && link.url) {
-                            await addDoc(linksRef, {
+                            links.push({
+                                id: 'local_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
                                 title: link.title,
                                 url: link.url,
                                 createdAt: link.createdAt || Date.now(),
@@ -445,9 +402,12 @@
                             importedCount++;
                         }
                     }
+                    links.sort((a, b) => b.createdAt - a.createdAt);
+                    saveToLocalStorage();
+                    renderLinks();
                     
                     showToast(`¡Se importaron ${importedCount} enlaces exitosamente!`);
-                    e.target.value = ''; // Resetear el input para poder importar el mismo archivo de nuevo si se desea
+                    e.target.value = ''; // Resetear el input
 
                 } catch (error) {
                     console.error("Error al importar:", error);
@@ -486,9 +446,8 @@
             }, 200);
         };
 
-        editForm.addEventListener('submit', async (e) => {
+        editForm.addEventListener('submit', (e) => {
             e.preventDefault();
-            if (!currentUser) return;
 
             const id = document.getElementById('edit-id').value;
             const newTitle = document.getElementById('edit-title').value.trim();
@@ -499,11 +458,13 @@
             }
 
             try {
-                const docRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'links', id);
-                await updateDoc(docRef, {
-                    title: newTitle,
-                    url: newUrl
-                });
+                const link = links.find(l => l.id === id);
+                if (link) {
+                    link.title = newTitle;
+                    link.url = newUrl;
+                    saveToLocalStorage();
+                    renderLinks();
+                }
                 closeEditModal();
                 showToast('Enlace actualizado');
             } catch (error) {
@@ -525,12 +486,13 @@
             deleteModal.classList.add('hidden');
         };
 
-        document.getElementById('btn-confirm-delete').addEventListener('click', async () => {
-            if (!currentUser || !itemToDelete) return;
+        document.getElementById('btn-confirm-delete').addEventListener('click', () => {
+            if (!itemToDelete) return;
 
             try {
-                const docRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'links', itemToDelete);
-                await deleteDoc(docRef);
+                links = links.filter(l => l.id !== itemToDelete);
+                saveToLocalStorage();
+                renderLinks();
                 closeDeleteModal();
                 showToast('Enlace eliminado');
             } catch (error) {
@@ -575,7 +537,7 @@
         };
 
         // Arrancar la app
-        initAuth();
+        initApp();
 
     </script>
 </body>
